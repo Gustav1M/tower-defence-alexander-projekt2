@@ -1,27 +1,32 @@
 // Me and Gustav have worked together on this project. If you want to know more, contact us
 
+// Imports the library modules WeightedMatrixGraph and shortestPathDijkstra
+import { WeightedMatrixGraph, shortestPathDijkstra } from "https://gustav1m.github.io/hamder-gutten-dijkstra-projekt/src/index.js?v=2";
+
 let canvasSize = 500;    // Size of canvas
 let numGridElems = 12;  // Amount of grid elements
 let framecount = 0;    // Frame count
 let grid;
-let start = [2, 0];
-let target = [4, 11];
-let path = [];
+let start = [2, 0];    // Where the monsters spawn [row, col]
+let target = [4, 11];  // Where the monsters are heading [row, col]
+let path = [];         // The cheapest route from start to target, as a list of [row, col]
 
 // Spawn time period
-let waveDelay = 180;          // Delay before a wave starts, in frames (10s at 60 FPS)
+let waveDelay = 300;          // Delay before a wave starts, in frames (5s at 60 FPS)
 let waitingForWave = true;   // Whether we're currently counting down to the next wave
 let waveCountdownStart = 0; // The frame the current countdown began
 
 // Display variables
 let health = 100;         // Amount of starting health
-let money = 600;         // Amount of starting cash
+let money = 650;         // Amount of starting cash
+let startMoney = 650;   // Cash to reset to when restarting
 let killReward = 35;    // Money earned per monster killed
 let costOfWall = 50;    // Price of placing a wall
 let highScore_mk = 0;  // Highscore for monsters killed
 let highScore_wn = 0; // Highscore for highest wave completed
 let waveNumber = 1;  // Which wave we are on
-let wallPlacementErrorUntil = 0; // If you cant get frem s to t make error
+let wallPlacementErrorUntil = 0; // Show an error until this frame if a wall would block the path completely
+let lastWaveNumber = 30;         // The game ends when this wave is reached
 
 // Monster
 let monstersKilled = 0;            // Monsters killed
@@ -53,6 +58,8 @@ let numberoftowers = 0;           // Number of towers placed
 let towerBaseCost = 200;         // Price of the first tower
 let towerCostIncrease = 20;     // How much each extra tower adds to the price
 
+// ---------------- Grid and terrain ----------------
+
 function makeGrid() {
     // 0 = open, 1 = blocked
     const g = Array.from({ length: numGridElems }, () => Array(numGridElems).fill(0));
@@ -71,12 +78,29 @@ function makeGrid() {
     return g;
 }
 
+// The terrain decides how expensive it is to step onto a cell.
+// 1 = normal ground, higher = slower ground (mud).
+// Every cell must cost at least 1, because monsters divide their speed by the cost.
+function makeTerrain() {
+    const t = Array.from({ length: numGridElems }, () => Array(numGridElems).fill(1));
+    const mud = [
+        [2, 1, 5], [2, 2, 5], [2, 3, 5], [2, 4, 5],   // [row, col, cost]
+        [3, 2, 5], [3, 3, 5], [3, 4, 5],
+        [4, 6, 3], [4, 7, 3], [4, 8, 3]
+    ];
+    for (const [r, c, cost] of mud) {
+        t[r][c] = cost;
+    }
+    return t;
+}
+
 function setup() {
     createCanvas(canvasSize, canvasSize);
     grid = {
         numElems: numGridElems,
         sizeElems: canvasSize / numGridElems,
-        data: makeGrid()
+        data: makeGrid(),        // Walls (0 = open, 1 = blocked)
+        terrain: makeTerrain()   // Cost of every cell
     };
     computePath();
 }
@@ -88,14 +112,27 @@ function computePath() {
     }
 }
 
+// Translates the game grid into the weights the library expects.
+// The game uses 1 = wall, but WeightedMatrixGraph uses -1 = wall,
+// and 0 or higher = the cost of stepping onto the cell.
+// Open cells get their cost from the terrain table.
+function toWeights(gridData) {
+    return gridData.map((row, r) =>
+        row.map((cell, c) => (cell === 1 ? -1 : grid.terrain[r][c]))
+    );
+}
+
+// Finds the cheapest path from start to target with Dijkstra's algorithm.
+// Returns an empty array if the walls block the way completely.
 function findPath(gridData) {
     if (gridData[start[0]][start[1]] === 1 || gridData[target[0]][target[1]] === 1) {
         return [];
     }
-    const graph = new BinaryMatrixGraph(gridData, grid.numElems, grid.numElems);
-    return shortestPathBFS(start, target, graph);
+    const graph = new WeightedMatrixGraph(toWeights(gridData), grid.numElems, grid.numElems);
+    return shortestPathDijkstra(start, target, graph);
 }
 
+// Checks if a cell is part of the monsters' route
 function isPathCell(row, col) {
     return path.some(cell => cell[0] === row && cell[1] === col);
 }
@@ -135,17 +172,21 @@ function moveMonster(monster) {
     let targetX = nextCell[1] * grid.sizeElems + grid.sizeElems / 2;
     let targetY = nextCell[0] * grid.sizeElems + grid.sizeElems / 2;
 
+    // Monsters move slower on expensive terrain (mud).
+    // This makes the cheapest path for Dijkstra the same as the fastest path for the monsters.
+    let speed = monster.speed / grid.terrain[nextCell[0]][nextCell[1]];
+
     let dx = targetX - monster.x;
     let dy = targetY - monster.y;
     let distance = Math.sqrt(dx * dx + dy * dy);
 
-    if (distance < monster.speed) {
+    if (distance < speed) {
         monster.x = targetX;
         monster.y = targetY;
         monster.pathIndex++;
     } else {
-        monster.x += (dx / distance) * monster.speed;
-        monster.y += (dy / distance) * monster.speed;
+        monster.x += (dx / distance) * speed;
+        monster.y += (dy / distance) * speed;
     }
     return monster;
 }
@@ -160,7 +201,7 @@ function startwave() {
     waveActive = true;
     monstersspawned = 0;
     monstersinwave = 25;
-bossinwave = (waveNumber > 0 && waveNumber % 3 === 0) ? 1 : 0;
+    bossinwave = (waveNumber > 0 && waveNumber % 3 === 0) ? 1 : 0; // A boss every third wave
     bossspawned = false;
 }
 
@@ -227,6 +268,8 @@ function mousePositionInGrid() {
     return {col: col, row: row};
 }
 
+// Places a wall on an open cell, or removes a wall from a blocked cell.
+// A wall is only allowed if the monsters still have a way to the exit.
 function toggleWall(row, col) {
     const isPlacingWall = grid.data[row][col] === 0;
 
@@ -234,10 +277,12 @@ function toggleWall(row, col) {
         return;
     }
 
+    // Do not place a wall on top of a tower
     if (isPlacingWall && towers.some(tower => tower.row === row && tower.col === col)) {
         return;
     }
 
+    // Try the change on a copy first, so the real grid is only changed if a path still exists
     const updatedGrid = grid.data.map(gridRow => gridRow.slice());
     updatedGrid[row][col] = isPlacingWall ? 1 : 0;
     const updatedPath = findPath(updatedGrid);
@@ -282,6 +327,7 @@ function updateTowerAttacks() {
         let target = null;
         let nearestDistance = Infinity;
 
+        // Find the nearest monster inside the tower's radius
         for (let monster of monsters) {
             if (monster.reachedEnd || monster.health <= 0) continue;
 
@@ -331,15 +377,35 @@ function draw() {
         line(i * grid.sizeElems, 0, i * grid.sizeElems, canvasSize);
     }
 
-    // Draw blocked cells and the route found by BFS
+    // Draw walls, mud and the route found by Dijkstra
     for (let i = 0; i < grid.numElems; i++) {
         for (let j = 0; j < grid.numElems; j++) {
+            const x = j * grid.sizeElems;
+            const y = i * grid.sizeElems;
+            const cost = grid.terrain[i][j];
+
             if (grid.data[i][j] === 1) {
+                // Wall
                 fill(55, 66, 88);
-                rect(j * grid.sizeElems, i * grid.sizeElems, grid.sizeElems);
+                rect(x, y, grid.sizeElems);
+            } else if (cost > 1) {
+                // Mud: darker the higher the cost, with the cost written in the cell
+                fill(120 - cost * 8, 90 - cost * 6, 50);
+                rect(x, y, grid.sizeElems);
+                if (isPathCell(i, j)) {
+                    fill(255, 255, 255, 60); // Light overlay when the route goes through the mud
+                    rect(x, y, grid.sizeElems);
+                }
+                fill("white");
+                noStroke();
+                textSize(12);
+                textAlign(CENTER, CENTER);
+                text(cost, x + grid.sizeElems / 2, y + grid.sizeElems / 2);
+                stroke(0);
             } else if (isPathCell(i, j)) {
+                // Normal ground on the route
                 fill(176, 136, 93);
-                rect(j * grid.sizeElems, i * grid.sizeElems, grid.sizeElems);
+                rect(x, y, grid.sizeElems);
             }
         }
     }
@@ -379,7 +445,8 @@ function draw() {
                 let y = row * grid.sizeElems + grid.sizeElems / 2;
                 fill(0, 0, 0, 100);
                 circle(x, y, towerSize);
-            }           }
+            }
+        }
     }
 
     // Start a wave once the countdown has passed
@@ -409,7 +476,7 @@ function draw() {
     if (framecount < wallPlacementErrorUntil) {
         fill("red");
         textAlign(CENTER, TOP);
-        text("You cant blocked the monster completely", width / 2, 95);
+        text("You can't block the monsters completely", width / 2, 95);
         textAlign(LEFT, TOP);
     }
 
@@ -425,13 +492,13 @@ function draw() {
     // Once a wave is finished, start counting down to the next one
     if (isWaveFinished() && !waitingForWave) {
         waveNumber++;
-        monsterhealth1 += 50;
+        monsterhealth1 += 50; // Monsters get tougher every wave
         waitingForWave = true;
         waveCountdownStart = framecount;
     }
 
     // Game over
-    if (health <= 0 || waveNumber === 30) {
+    if (health <= 0 || waveNumber === lastWaveNumber) {
         highScore_mk = max(highScore_mk, monstersKilled);
         highScore_wn = max(highScore_wn, waveNumber - 1); // Waves actually completed
         background(0);
@@ -445,13 +512,14 @@ function draw() {
 }
 
 function mousePressed(event) {
-    if (health <= 0 || waveNumber === 4) {
+    // Restart the game after game over
+    if (health <= 0 || waveNumber === lastWaveNumber) {
         health = 100;                     // Reset health
-        money = 500;                     // Reset money
+        money = startMoney;              // Reset the amount of money you have
         monsters = [];                  // Reset the monsters array
         monstersKilled = 0;            // Reset the number of monsters killed
         waveNumber = 1;               // Reset wave number
-        monsterhealth1 = 100;          // Reset monster health scaling
+        monsterhealth1 = 100;         // Reset monster health scaling
         towers = [];                 // Reset placed towers
         selectedTowerIndex = -1;    // Reset selected tower
         waveActive = false;        // Reset wave state
@@ -462,6 +530,7 @@ function mousePressed(event) {
         waveCountdownStart = framecount; // Restart the countdown from now
         numberoftowers = 0;             // Reset number of towers (and therefore the price)
         grid.data = makeGrid();         // Restore the original wall layout
+        grid.terrain = makeTerrain();   // Restore the original terrain
         computePath();
         wallPlacementErrorUntil = 0;
         loop();                        // Restart the draw loop
@@ -475,11 +544,14 @@ function mousePressed(event) {
         return;
     }
 
-    // if (event && event.button === 2) {
-    //     toggleWall(mousePosition.row, mousePosition.col);
-    //     return false;
-    // } DET HER SKAL GØRES SÅ AT MAN IKKE KAN SÆTTE VÆGGE I MENS WAVE ER AKTIV
-    
+    // Right-click: place or remove a wall (only between waves)
+    if (event && event.button === 2) {
+        if (!waveActive) {
+            toggleWall(mousePosition.row, mousePosition.col);
+        }
+        return false;
+    }
+
 
     // Check if clicking on an existing tower
     let towerIndex = getTowerAtPosition(mousePosition.col, mousePosition.row);
@@ -504,3 +576,9 @@ function mousePressed(event) {
     numberoftowers++;
     selectedTowerIndex = towers.length - 1;
 }
+
+// p5 looks for these functions on the global window object,
+// but code in a module is not global, so we attach them to window.
+window.setup = setup;
+window.draw = draw;
+window.mousePressed = mousePressed;
