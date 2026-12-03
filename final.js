@@ -12,7 +12,7 @@ let target = [4, 11];  // Where the monsters are heading [row, col]
 let path = [];         // The cheapest route from start to target, as a list of [row, col]
 
 // Spawn time period
-let waveDelay = 300;          // Delay before a wave starts, in frames (5s at 60 FPS)
+let waveDelay = 420;          // Delay before a wave starts, in frames (5s at 60 FPS)
 let waitingForWave = true;   // Whether we're currently counting down to the next wave
 let waveCountdownStart = 0; // The frame the current countdown began
 
@@ -112,10 +112,7 @@ function computePath() {
     }
 }
 
-// Translates the game grid into the weights the library expects.
-// The game uses 1 = wall, but WeightedMatrixGraph uses -1 = wall,
-// and 0 or higher = the cost of stepping onto the cell.
-// Open cells get their cost from the terrain table.
+
 function toWeights(gridData) {
     return gridData.map((row, r) =>
         row.map((cell, c) => (cell === 1 ? -1 : grid.terrain[r][c]))
